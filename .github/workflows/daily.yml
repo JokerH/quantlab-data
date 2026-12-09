@@ -1,0 +1,59 @@
+name: daily-picks
+
+on:
+  schedule:
+    # A 股收盘后。15:40 北京时间 = 07:40 UTC，周一到周五
+    - cron: '40 7 * * 1-5'
+  workflow_dispatch: {}
+  push:
+    paths:
+      - 'server/**'
+      - '.github/workflows/daily.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-picks
+  cancel-in-progress: false
+
+jobs:
+  gen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests
+          pip install akshare || echo "akshare install failed, will fall back"
+
+      - name: Generate daily.json
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python server/generate.py
+
+      - name: Commit data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/daily.json
+          if git diff --cached --quiet; then
+            echo "no data change"
+          else
+            git commit -m "data: $(date -u +'%Y-%m-%d') picks"
+            git push
+          fi
+
+      - name: Show summary
+        if: always()
+        run: |
+          if [ -f data/daily.json ]; then
+            python -c "import json;d=json.load(open('data/daily.json',encoding='utf-8'));print('date',d.get('date'),d.get('sources'));print('market',d.get('market',{}).get('label'),d.get('market',{}).get('score'));[print(' ',p['code'],p['name'],p['score'],'star',p['position'],'%','stop',p['stop']) for p in d.get('picks',[])[:10]]"
+          fi
